@@ -6,21 +6,19 @@ import (
 
 	"subscription-management-system/database"
 	"subscription-management-system/handlers"
+	"subscription-management-system/middleware"
 
 	"github.com/gin-gonic/gin"
 )
 
 func main() {
-	// Connect to database and run migrations
 	database.Connect()
 
-	// Set Gin mode from environment (default: debug)
 	if mode := os.Getenv("GIN_MODE"); mode != "" {
 		gin.SetMode(mode)
 	}
 
 	r := gin.Default()
-
 	registerRoutes(r)
 
 	port := os.Getenv("PORT")
@@ -35,30 +33,31 @@ func main() {
 }
 
 func registerRoutes(r *gin.Engine) {
-	api := r.Group("")
-
-	// ── Users ─────────────────────────────────────────────
-	users := api.Group("/users")
+	// Публичные роуты (без токена)
+	auth := r.Group("/auth")
 	{
-		users.POST("", handlers.CreateUser)                              // POST   /api/v1/users
-		users.GET("", handlers.ListUsers)                                // GET    /api/v1/users
-		users.GET("/:id", handlers.GetUserByID)                          // GET    /api/v1/users/:id
-		users.GET("/:id/subscriptions", handlers.GetActiveSubscriptions) // GET /api/v1/users/:id/subscriptions
+		auth.POST("/register", handlers.Register)
+		auth.POST("/login", handlers.Login)
 	}
 
-	// ── Plans ─────────────────────────────────────────────
-	plans := api.Group("/plans")
+	// Защищённые роуты (нужен JWT токен)
+	protected := r.Group("")
+	protected.Use(middleware.AuthMiddleware())
 	{
-		plans.POST("", handlers.CreatePlan)       // POST   /api/v1/plans
-		plans.GET("", handlers.ListPlans)         // GET    /api/v1/plans
-		plans.DELETE("/:id", handlers.DeletePlan) // DELETE /api/v1/plans/:id
-	}
+		// Users
+		protected.POST("/users", handlers.CreateUser)
+		protected.GET("/users", handlers.ListUsers)
+		protected.GET("/users/:id", handlers.GetUserByID)
+		protected.GET("/users/:id/subscriptions", handlers.GetActiveSubscriptions)
 
-	// ── Subscriptions ──────────────────────────────────────
-	subscriptions := api.Group("/subscriptions")
-	{
-		subscriptions.POST("", handlers.CreateSubscription)             // POST  /api/v1/subscriptions
-		subscriptions.PATCH("/:id/cancel", handlers.CancelSubscription) // PATCH /api/v1/subscriptions/:id/cancel
-		subscriptions.GET("/:id/billing", handlers.GetBillingHistory)   // GET   /api/v1/subscriptions/:id/billing
+		// Plans
+		protected.POST("/plans", handlers.CreatePlan)
+		protected.GET("/plans", handlers.ListPlans)
+		protected.DELETE("/plans/:id", handlers.DeletePlan)
+
+		// Subscriptions
+		protected.POST("/subscriptions", handlers.CreateSubscription)
+		protected.PATCH("/subscriptions/:id/cancel", handlers.CancelSubscription)
+		protected.GET("/subscriptions/:id/billing", handlers.GetBillingHistory)
 	}
 }
