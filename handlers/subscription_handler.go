@@ -7,17 +7,18 @@ import (
 
 	"subscription-management-system/database"
 	"subscription-management-system/models"
+	"subscription-management-system/services"
 
 	"github.com/gin-gonic/gin"
 )
+
+var notificationService = services.NewNotificationService()
 
 type CreateSubscriptionRequest struct {
 	UserID uint `json:"user_id" binding:"required"`
 	PlanID uint `json:"plan_id" binding:"required"`
 }
 
-// CreateSubscription godoc
-// POST /subscriptions
 func CreateSubscription(c *gin.Context) {
 	var req CreateSubscriptionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -25,21 +26,18 @@ func CreateSubscription(c *gin.Context) {
 		return
 	}
 
-	// Verify user exists
 	var user models.User
 	if err := database.DB.First(&user, req.UserID).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return
 	}
 
-	// Verify plan exists
 	var plan models.Plan
 	if err := database.DB.First(&plan, req.PlanID).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "plan not found"})
 		return
 	}
 
-	// Check if user already has an active subscription for this plan
 	var existing models.Subscription
 	err := database.DB.
 		Where("user_id = ? AND plan_id = ? AND status = ?", req.UserID, req.PlanID, models.StatusActive).
@@ -62,7 +60,6 @@ func CreateSubscription(c *gin.Context) {
 		return
 	}
 
-	// Create initial billing record
 	billing := models.Billing{
 		SubscriptionID: subscription.ID,
 		Amount:         plan.Price,
@@ -70,19 +67,15 @@ func CreateSubscription(c *gin.Context) {
 		BilledAt:       now,
 		PaidAt:         &now,
 	}
-	if err := database.DB.Create(&billing).Error; err != nil {
-		// Non-fatal: subscription was created, log billing failure
-		_ = err
-	}
+	database.DB.Create(&billing)
 
-	// Preload associations for response
+	// Отправляем уведомление
+	go notificationService.SendSubscriptionCreated(user.Email, user.Name, plan.Name)
+
 	database.DB.Preload("User").Preload("Plan").First(&subscription, subscription.ID)
-
 	c.JSON(http.StatusCreated, subscription)
 }
 
-// GetActiveSubscriptions godoc
-// GET /users/:id/subscriptions
 func GetActiveSubscriptions(c *gin.Context) {
 	userID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -90,7 +83,6 @@ func GetActiveSubscriptions(c *gin.Context) {
 		return
 	}
 
-	// Verify user exists
 	var user models.User
 	if err := database.DB.First(&user, userID).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
@@ -109,8 +101,6 @@ func GetActiveSubscriptions(c *gin.Context) {
 	c.JSON(http.StatusOK, subscriptions)
 }
 
-// CancelSubscription godoc
-// PATCH /subscriptions/:id/cancel
 func CancelSubscription(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -119,7 +109,7 @@ func CancelSubscription(c *gin.Context) {
 	}
 
 	var subscription models.Subscription
-	if err := database.DB.First(&subscription, id).Error; err != nil {
+	if err := database.DB.Preload("User").Preload("Plan").First(&subscription, id).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "subscription not found"})
 		return
 	}
@@ -139,11 +129,12 @@ func CancelSubscription(c *gin.Context) {
 		return
 	}
 
+	// Отправляем уведомление
+	go notificationService.SendSubscriptionCancelled(subscription.User.Email, subscription.User.Name, subscription.Plan.Name)
+
 	c.JSON(http.StatusOK, subscription)
 }
 
-// GetBillingHistory godoc
-// GET /subscriptions/:id/billing
 func GetBillingHistory(c *gin.Context) {
 	subscriptionID, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
@@ -151,7 +142,6 @@ func GetBillingHistory(c *gin.Context) {
 		return
 	}
 
-	// Verify subscription exists
 	var subscription models.Subscription
 	if err := database.DB.First(&subscription, subscriptionID).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "subscription not found"})

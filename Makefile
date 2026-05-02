@@ -1,4 +1,4 @@
-DB_URL=postgresql://postgres:ВАШ_ПАРОЛЬ@localhost:5432/subscription_management?sslmode=disable
+DB_URL=postgresql://postgres:Vexbyr2025_@localhost:5432/subscription_management?sslmode=disable
 
 migrate-up:
 	migrate -path migrations -database "$(DB_URL)" up
