@@ -11,3 +11,12 @@ migrate-create:
 
 migrate-force:
 	migrate -path migrations -database "$(DB_URL)" force $(version)
+
+docker-up:
+	docker-compose up --build -d
+
+docker-down:
+	docker-compose down
+
+docker-logs:
+	docker-compose logs -f app
